@@ -15,6 +15,16 @@ public class OrderController {
 
     private final OrderService orderService;
 
+    @GetMapping("/{userId}")
+    public ResponseEntity<java.util.List<Order>> findOrdersByUser(@PathVariable Long userId) {
+        return ResponseEntity.ok(orderService.findOrdersByUser(userId));
+    }
+
+    @GetMapping("/{userId}/{orderId}")
+    public ResponseEntity<Order> findOrderByUser(@PathVariable Long userId, @PathVariable Long orderId) {
+        return ResponseEntity.ok(orderService.findOrderByUser(userId, orderId));
+    }
+
     @PostMapping("/{userId}")
     public ResponseEntity<Order> createOrder
             (@PathVariable Long userId, @RequestParam String address){

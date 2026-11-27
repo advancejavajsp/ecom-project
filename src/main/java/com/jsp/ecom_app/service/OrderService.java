@@ -2,8 +2,13 @@ package com.jsp.ecom_app.service;
 
 import com.jsp.ecom_app.dto.PaymentRequest;
 import com.jsp.ecom_app.entity.*;
+import com.jsp.ecom_app.exception.BusinessRuleViolationException;
+import com.jsp.ecom_app.exception.ResourceConflictException;
 import com.jsp.ecom_app.exception.ResourceNotFoundException;
-import com.jsp.ecom_app.repository.*;
+import com.jsp.ecom_app.repository.CartRepository;
+import com.jsp.ecom_app.repository.ProductRepository;
+import com.jsp.ecom_app.repository.OrderRepository;
+import com.jsp.ecom_app.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,32 +24,29 @@ public class OrderService {
     private final CartRepository cartRepository;
     private final OrderRepository orderRepository;
     private final ProductRepository productRepository;
-    private final OrderItemRepository orderItemRepository;
-    private final CartItemRepository cartItemRepository;
 
+    @Transactional
     public Order createOrder(Long userId, String address) {
-
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("user Not found"));
+        User user = getUser(userId);
+        if (address == null || address.isBlank()) {
+            throw new BusinessRuleViolationException("Delivery address is required");
+        }
 
         Cart cart = user.getCart();
-        if (cart == null) {
-            throw new ResourceNotFoundException("no items present in cart");
-        }
-        List<CartItem> cartItems = cart.getCartItem();
-
-        if (cartItems == null || cartItems.isEmpty()) {
-            throw new ResourceNotFoundException("no items present in cart");
+        if (cart == null || cart.getCartItem() == null || cart.getCartItem().isEmpty()) {
+            throw new BusinessRuleViolationException("Cannot create an order from an empty cart");
         }
 
         Order order = new Order();
-        order.setDeliveryAddress(address);
+        order.setDeliveryAddress(address.trim());
         order.setTotalPrice(cart.getSubtotal());
         order.setStatus(OrderStatus.PENDING);
         order.setPaymentType(PaymentType.PENDING);
-
-        List<OrderItem> orderItems = new ArrayList<>();
-        for (CartItem cartItem : cartItems) {
+        List<OrderItem> items = new ArrayList<>();
+        for (CartItem cartItem : cart.getCartItem()) {
+            if (cartItem.getQuantity() == null || cartItem.getQuantity() <= 0) {
+                throw new BusinessRuleViolationException("Cart item quantities must be greater than zero");
+            }
             OrderItem orderItem = new OrderItem();
             orderItem.setProduct_id(cartItem.getProductId());
             orderItem.setName(cartItem.getName());
@@ -53,80 +55,82 @@ public class OrderService {
             orderItem.setPrice(cartItem.getPrice());
             orderItem.setQuantity(cartItem.getQuantity());
             orderItem.setCategory(cartItem.getCategory());
-            orderItems.add(orderItem);
+            items.add(orderItem);
         }
-        orderItemRepository.saveAll(orderItems);
+        order.setOrderItems(items);
+        order = orderRepository.save(order);
 
-        order.setOrderItems(orderItems);
-        orderRepository.save(order);
-
-        List<Order> userOrders = user.getOrders();
-        if (userOrders == null) {
-            userOrders = new ArrayList<>();
+        if (user.getOrders() == null) {
+            user.setOrders(new ArrayList<>());
         }
-        userOrders.add(order);
-
+        user.getOrders().add(order);
         userRepository.save(user);
-
         return order;
     }
 
+    @Transactional(readOnly = true)
+    public List<Order> findOrdersByUser(Long userId) {
+        User user = getUser(userId);
+        return user.getOrders() == null ? List.of() : user.getOrders();
+    }
+
+    @Transactional(readOnly = true)
+    public Order findOrderByUser(Long userId, Long orderId) {
+        return findOrdersByUser(userId).stream()
+                .filter(order -> order.getOrderId().equals(orderId))
+                .findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Order " + orderId + " not found for user " + userId));
+    }
 
     @Transactional
     public Order placeOrder(Long userId, Long orderId, PaymentRequest paymentRequest) {
+        if (paymentRequest == null || paymentRequest.getPayment_Status() == null) {
+            throw new BusinessRuleViolationException("Payment status is required");
+        }
+        User user = getUser(userId);
+        Order order = findOrderByUser(userId, orderId);
 
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("user Not found"));
-
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResourceNotFoundException("order Not found"));
-
-        if(order.getStatus().equals(OrderStatus.CONFIRMED)){
+        if (order.getStatus() == OrderStatus.CONFIRMED) {
             return order;
         }
-
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            throw new ResourceConflictException("Cancelled orders cannot be placed");
+        }
         if (paymentRequest.getPayment_Status().equalsIgnoreCase("FAILED")) {
             order.setStatus(OrderStatus.CANCELLED);
-            orderRepository.save(order);
-            throw new IllegalArgumentException("payment failed");
+            return orderRepository.save(order);
+        }
+        if (!paymentRequest.getPayment_Status().equalsIgnoreCase("SUCCESS")
+                || paymentRequest.getType() == null
+                || paymentRequest.getType() == PaymentType.PENDING) {
+            throw new BusinessRuleViolationException("A successful payment and payment type are required");
         }
 
-        List<OrderItem> orderItems = order.getOrderItems();
-
-
-        for (OrderItem orderItem : orderItems) {
-
-            Product product = productRepository.findById(orderItem.getProduct_id())
-                    .orElseThrow(() -> new IllegalArgumentException("product not found "));
-
-            if (product.getQuantity() >= orderItem.getQuantity()) {
-                product.setQuantity(product.getQuantity() - orderItem.getQuantity());
-                productRepository.save(product);
-            } else {
-                throw new ResourceNotFoundException("low stock");
+        for (OrderItem item : order.getOrderItems()) {
+            Product product = productRepository.findById(item.getProduct_id())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Product not found with id " + item.getProduct_id()));
+            if (product.getQuantity() < item.getQuantity()) {
+                throw new ResourceConflictException(
+                        "Insufficient stock for product " + product.getId());
             }
-
+            product.setQuantity(product.getQuantity() - item.getQuantity());
         }
-
 
         Cart cart = user.getCart();
-        List<CartItem> cartItems = cart.getCartItem();
-
-
-        cartItemRepository.deleteAll(cartItems);
-        cart.setCartItem(null);
-
-        cartRepository.save(cart);
-
-        order.setOrderItems(orderItems);
+        if (cart != null && cart.getCartItem() != null) {
+            cart.getCartItem().clear();
+            cart.setSubtotal(0.0);
+            cartRepository.save(cart);
+        }
         order.setStatus(OrderStatus.CONFIRMED);
         order.setPaymentType(paymentRequest.getType());
-        orderRepository.save(order);
+        return orderRepository.save(order);
+    }
 
-
-        userRepository.save(user);
-
-        return order;
-
+    private User getUser(Long userId) {
+        return userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id " + userId));
     }
 }

@@ -22,6 +22,6 @@ public class Cart {
     @Column(nullable = false)
     private Double subtotal;
 
-    @OneToMany(cascade = CascadeType.ALL)
+    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true)
     private List< CartItem> cartItem;
 }

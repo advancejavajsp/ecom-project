@@ -14,6 +14,11 @@ public class CartController {
 
     private final CartService cartService;
 
+    @GetMapping("/{userId}")
+    public ResponseEntity<Cart> getCart(@PathVariable Long userId) {
+        return ResponseEntity.ok(cartService.getCart(userId));
+    }
+
     @PostMapping("/{userId}/{productId}")
     public ResponseEntity<Cart> addToCart(@PathVariable Long userId,@PathVariable Long productId){
 
@@ -28,5 +33,20 @@ public class CartController {
         Cart cart=  cartService.increaseByOne(userId,productId);
 
         return ResponseEntity.status(HttpStatus.OK).body(cart);
+    }
+
+    @PatchMapping("/{userId}/{productId}/decrease")
+    public ResponseEntity<Cart> decreaseByOne(@PathVariable Long userId, @PathVariable Long productId) {
+        return ResponseEntity.ok(cartService.decreaseByOne(userId, productId));
+    }
+
+    @DeleteMapping("/{userId}/{productId}")
+    public ResponseEntity<Cart> removeItem(@PathVariable Long userId, @PathVariable Long productId) {
+        return ResponseEntity.ok(cartService.removeItem(userId, productId));
+    }
+
+    @DeleteMapping("/{userId}/items")
+    public ResponseEntity<Cart> clearCart(@PathVariable Long userId) {
+        return ResponseEntity.ok(cartService.clearCart(userId));
     }
 }
