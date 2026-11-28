@@ -1,11 +1,14 @@
 package com.jsp.ecom_app.service;
 
+import com.jsp.ecom_app.dto.RegisterRequest;
+import com.jsp.ecom_app.dto.UserResponse;
 import com.jsp.ecom_app.entity.User;
 import com.jsp.ecom_app.exception.DuplicateResourceException;
 import com.jsp.ecom_app.exception.BusinessRuleViolationException;
 import com.jsp.ecom_app.exception.InvalidCredentialsException;
 import com.jsp.ecom_app.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -13,23 +16,32 @@ import org.springframework.stereotype.Service;
 public class UserService {
 
     private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    public UserResponse register(RegisterRequest request){
 
-    public User register(User user){
-        if (user == null || user.getEmail() == null || user.getEmail().isBlank()
-                || user.getPassword() == null || user.getPassword().isBlank()) {
-            throw new BusinessRuleViolationException("Email and password are required");
-        }
-        if(userRepository.existsByEmail(user.getEmail())){
+        if(userRepository.existsByEmail(request.getEmail())){
             throw new DuplicateResourceException("An account with this email already exists");
         }
-        return userRepository.save(user);
+
+        User user=new User();
+        user.setName(request.getName());
+        user.setEmail(request.getEmail());
+        user.setPassword(passwordEncoder.encode( request.getPassword()));
+        user.setPhone(request.getPhone());
+        user.setRole(request.getRole());
+
+        userRepository.save(user);
+
+         return new UserResponse(user);
     }
 
-    public User login(String email,String password){
+    public UserResponse login(String email,String password){
         if (email == null || email.isBlank() || password == null || password.isBlank()) {
             throw new BusinessRuleViolationException("Email and password are required");
         }
-        return userRepository.findByEmailAndPassword(email, password)
+        User user= userRepository.findByEmailAndPassword(email, password)
                 .orElseThrow(InvalidCredentialsException::new);
+
+        return new UserResponse(user);
     }
 }
